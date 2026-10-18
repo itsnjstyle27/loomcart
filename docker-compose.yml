@@ -1,0 +1,103 @@
+# Local infrastructure and an optional production-mode app container.
+#
+#   docker compose up -d postgres redis                  # services for `pnpm dev`
+#   docker compose run --rm migrate                      # apply migrations
+#   docker compose run --rm migrate pnpm db:seed         # demo catalogue, customers, orders
+#   docker compose --profile app up --build              # production build on :3000
+#
+# The app image's build prerenders the catalogue, so it reads the database through the host
+# (host.docker.internal → the published 127.0.0.1:5432). Override with BUILD_DATABASE_URL.
+name: loomcart
+
+x-app-env: &app-env
+  APP_URL: ${APP_URL:-http://localhost:3000}
+  DATABASE_URL: postgresql://loomcart:loomcart@postgres:5432/loomcart
+  REDIS_URL: redis://redis:6379
+  AUTH_SECRET: ${AUTH_SECRET:-}            # validated by the app at startup (32+ characters)
+  PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+  MOCK_PAYMENT_SECRET: ${MOCK_PAYMENT_SECRET:-}
+  UNSAFE_ALLOW_MOCK_PAYMENTS: ${UNSAFE_ALLOW_MOCK_PAYMENTS:-false}
+  RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+  RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+  RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+  EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  EMAIL_FROM: ${EMAIL_FROM:-LoomCart <orders@loomcart.test>}
+  JOB_SCHEDULER: ${JOB_SCHEDULER:-inline}
+  CRON_SECRET: ${CRON_SECRET:-}
+  RECOMMENDER_EXPERIMENT: ${RECOMMENDER_EXPERIMENT:-}
+  SEED_CUSTOMER_PASSWORD: ${SEED_CUSTOMER_PASSWORD:-}
+  SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: loomcart
+      POSTGRES_USER: loomcart
+      POSTGRES_PASSWORD: loomcart
+      TZ: UTC
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - loomcart-postgres:/var/lib/postgresql/data
+      - ./scripts/docker/create-test-db.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loomcart -d loomcart"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - loomcart-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build:
+      context: .
+      target: tools
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    profiles: ["app"]
+    build:
+      context: .
+      target: runner
+      args:
+        DATABASE_URL: ${BUILD_DATABASE_URL:-postgresql://loomcart:loomcart@host.docker.internal:5432/loomcart}
+      extra_hosts:
+        - "host.docker.internal:host-gateway"
+    environment: *app-env
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - loomcart-uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  loomcart-postgres:
+  loomcart-redis:
+  loomcart-uploads:
