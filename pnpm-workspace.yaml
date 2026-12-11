@@ -22,3 +22,8 @@ overrides:
   source-map-js: ^1.2.2
   mysql2: ^3.23.1
   deepmerge-ts: ^8.0.2
+  # Dec 2026: cross-spawn, effect and fast-uri via Prisma and the form resolvers; follow-redirects via razorpay.
+  cross-spawn@<7.1.2: ^7.1.2
+  effect@<3.22.1: ^3.22.1
+  fast-uri@<3.1.9: ^3.1.9
+  follow-redirects@<1.16.2: ^1.16.2
