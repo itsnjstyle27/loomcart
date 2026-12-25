@@ -16,6 +16,7 @@ import { recordEvent } from "@/server/events/event.service";
 import { queueEmail } from "@/server/notifications/notification.service";
 import { enqueueJob, kickJobs, windowKey, type JobPayload } from "@/server/jobs/queue";
 import { audit } from "@/server/audit/audit.service";
+import { appUrl } from "@/server/config/env";
 import { invalidateProducts } from "@/server/cache/invalidation";
 import { logger } from "@/server/observability/logger";
 
@@ -35,10 +36,8 @@ import { logger } from "@/server/observability/logger";
  */
 const log = logger.child("payments");
 const SESSION_REUSE_MINUTES = 20;
-
-function appUrl(path: string) {
-  return new URL(path, process.env.APP_URL ?? "http://localhost:3000").toString();
-}
+/** Idempotency-key prefix of refunds that return a second charge for an order already paid. */
+const DUPLICATE_REFUND = "auto-duplicate:";
 
 async function paymentEvent(db: Db, paymentId: string, type: string, source: string, detail?: Record<string, unknown>) {
   await db.paymentEvent.create({ data: { paymentId, type, source, detail: detail as Prisma.InputJsonValue | undefined } });
@@ -64,7 +63,8 @@ export async function createPaymentSession(userId: string, orderId: string): Pro
     select: { id: true, orderNumber: true, status: true, totalMinor: true, currency: true, reservationExpiresAt: true, customerName: true, customerEmail: true },
   });
   if (!order) throw new NotFoundError("Order");
-  if (order.status !== "PENDING_PAYMENT") throw new ConflictError(order.status === "PAID" ? "This order is already paid." : "This order can no longer be paid.");
+  if (order.status === "PAID") throw new ConflictError("This order is already paid.", { paidOrderNumber: order.orderNumber });
+  if (order.status !== "PENDING_PAYMENT") throw new ConflictError("This order can no longer be paid.");
   if (!order.reservationExpiresAt || order.reservationExpiresAt <= new Date()) {
     throw new ConflictError("The payment window for this order has closed. Your items are back in your bag.");
   }
@@ -158,7 +158,7 @@ export async function verifyClientPayment(userId: string, rawInput: unknown): Pr
     await markPaymentFailed(payment.id, gatewayPayment, "CLIENT_VERIFY");
     throw new PaymentError(gatewayPayment.errorDescription ?? "The payment did not go through.");
   }
-  if (gatewayPayment.status === "captured" || gatewayPayment.status === "refunded") {
+  if (gatewayPayment.status === "captured") {
     await finalizeCapturedPayment(payment.id, gatewayPayment, "CLIENT_VERIFY");
   }
   const order = await prisma.order.findUniqueOrThrow({ where: { id: payment.orderId }, select: { orderNumber: true, status: true } });
@@ -268,7 +268,7 @@ export async function finalizeCapturedPayment(paymentId: string, gatewayPayment:
 
     // The order was already paid by another attempt: this is a duplicate charge.
     const refund = await tx.refund.create({
-      data: { orderId: order.id, paymentId, amountMinor: payment.amountMinor, reason: "Duplicate payment for an order that was already paid", idempotencyKey: `auto-duplicate:${paymentId}` },
+      data: { orderId: order.id, paymentId, amountMinor: payment.amountMinor, reason: "Duplicate payment for an order that was already paid", idempotencyKey: `${DUPLICATE_REFUND}${paymentId}` },
     });
     return { outcome: "DUPLICATE_PAYMENT" as const, refundId: refund.id, orderId: order.id };
   });
@@ -339,11 +339,16 @@ export async function reconcilePaymentJob(payload: JobPayload<"payment.reconcile
   for (const refund of pendingRefunds) await executeRefund(refund.id);
 }
 
-/** Periodic sweep: sessions with no outcome after a few minutes, and refunds not yet sent. */
+/**
+ * Periodic sweep: sessions not captured after a few minutes, and refunds not yet sent. FAILED
+ * sessions are included because the shopper can retry in the same session and succeed. The
+ * least recently checked go first, so a backlog of abandoned sessions cannot hide a paid one.
+ */
 export async function reconcileStalePayments(): Promise<void> {
   const now = Date.now();
   const stale = await prisma.payment.findMany({
-    where: { status: { in: ["CREATED", "AUTHORIZED"] }, createdAt: { lt: new Date(now - 3 * 60_000), gt: new Date(now - 2 * 86_400_000) } },
+    where: { status: { in: ["CREATED", "AUTHORIZED", "FAILED"] }, createdAt: { lt: new Date(now - 3 * 60_000), gt: new Date(now - 2 * 86_400_000) } },
+    orderBy: { updatedAt: "asc" },
     select: { id: true },
     take: 50,
   });
@@ -353,6 +358,7 @@ export async function reconcileStalePayments(): Promise<void> {
     } catch (error) {
       log.warn("reconcile failed", { paymentId: payment.id, error });
     }
+    await prisma.payment.update({ where: { id: payment.id }, data: { updatedAt: new Date() } });
   }
   const refunds = await prisma.refund.findMany({ where: { status: "PENDING", providerRefundId: null, createdAt: { lt: new Date(now - 2 * 60_000) } }, select: { id: true }, take: 50 });
   for (const refund of refunds) await executeRefund(refund.id).catch((error: unknown) => log.warn("refund retry failed", { refundId: refund.id, error }));
@@ -371,8 +377,14 @@ export async function refundOrder(orderId: string, input: { amountMinor?: number
   const refundId = await transaction(async (tx) => {
     const order = await lockOrder(tx, orderId);
     if (!order) throw new NotFoundError("Order");
-    if (!refundableStatuses.includes(order.status)) throw new ConflictError("Only paid orders can be refunded.");
-    const payment = await tx.payment.findFirst({ where: { orderId, status: { in: ["CAPTURED", "PARTIALLY_REFUNDED"] } }, orderBy: { capturedAt: "desc" } });
+    // The gateway rejected the last refund: the operator can send it again.
+    const isRetry = order.status === "REFUND_PENDING" && (await tx.refund.count({ where: { orderId, status: "PENDING" } })) === 0;
+    if (!isRetry && !refundableStatuses.includes(order.status)) throw new ConflictError("Only paid orders can be refunded.");
+    // A payment with a refund on its way (a returned duplicate charge) is already spoken for.
+    const payment = await tx.payment.findFirst({
+      where: { orderId, status: { in: ["CAPTURED", "PARTIALLY_REFUNDED"] }, refunds: { none: { status: "PENDING" } } },
+      orderBy: { capturedAt: "desc" },
+    });
     if (!payment?.providerPaymentId) throw new ConflictError("No captured payment was found for this order.");
     const refundable = payment.amountMinor - payment.refundedMinor;
     const amount = input.amountMinor ?? refundable;
@@ -386,7 +398,7 @@ export async function refundOrder(orderId: string, input: { amountMinor?: number
       const items = await tx.orderItem.findMany({ where: { orderId }, select: { variantId: true, quantity: true } });
       await inventory.restock(tx, orderId, items, input.reason, input.actorUserId ?? undefined);
     }
-    assertTransition(order.status, "REFUND_PENDING");
+    if (!isRetry) assertTransition(order.status, "REFUND_PENDING");
     await tx.order.update({ where: { id: orderId }, data: { status: "REFUND_PENDING", cancelledAt: new Date(), cancellationReason: input.reason.slice(0, 300) } });
     await recordTransition(tx, orderId, order.status, "REFUND_PENDING", input.reason, input.actorUserId);
     if (input.actorUserId && input.actorUserId !== order.userId) {
@@ -404,30 +416,43 @@ export async function refundOrder(orderId: string, input: { amountMinor?: number
   return refundId;
 }
 
-/** Send a PENDING refund to the gateway (idempotent per refund via its stored provider id). */
+/** Send a PENDING refund to the gateway, once: a second worker waits on the lock and then sees the stored provider id. */
 export async function executeRefund(refundId: string): Promise<void> {
-  const refund = await prisma.refund.findUnique({ where: { id: refundId }, include: { payment: true } });
-  if (!refund || refund.status !== "PENDING" || refund.providerRefundId) return;
-  if (!refund.payment.providerPaymentId) throw new Error("Payment has no provider id");
-  const gateway = await getGateway(refund.payment.provider);
-  const result = await gateway.refund(refund.payment.providerPaymentId, refund.amountMinor, { orderId: refund.orderId, refundId: refund.id });
-  await prisma.refund.updateMany({ where: { id: refundId, providerRefundId: null }, data: { providerRefundId: result.providerRefundId } });
-  if (result.status === "processed") await completeRefund(result.providerRefundId, "SYSTEM");
+  const sent = await transaction(async (tx) => {
+    await advisoryLock(tx, `refund:${refundId}`);
+    const refund = await tx.refund.findUnique({ where: { id: refundId }, include: { payment: true } });
+    if (!refund || refund.status !== "PENDING" || refund.providerRefundId) return null;
+    if (!refund.payment.providerPaymentId) throw new Error("Payment has no provider id");
+    const gateway = await getGateway(refund.payment.provider);
+    const result = await gateway.refund(refund.payment.providerPaymentId, refund.amountMinor, { orderId: refund.orderId, refundId: refund.id });
+    await tx.refund.updateMany({ where: { id: refundId, providerRefundId: null }, data: { providerRefundId: result.providerRefundId } });
+    return result;
+  }, { timeoutMs: 20_000 });
+  if (sent?.status === "processed") await completeRefund(sent.providerRefundId, "SYSTEM");
+  if (sent?.status === "failed") await failRefund(sent.providerRefundId);
+}
+
+/** A webhook can arrive before executeRefund has stored the provider's id; `refundId` is ours, echoed back in the notes. */
+async function findPendingRefund(db: Db, providerRefundId: string, refundId?: string) {
+  const match: Prisma.RefundWhereInput[] = [{ providerRefundId }];
+  if (refundId) match.push({ id: refundId, providerRefundId: null });
+  return db.refund.findFirst({ where: { status: "PENDING", OR: match } });
 }
 
 /** Mark a refund processed (synchronous gateway response or refund.processed webhook). */
-export async function completeRefund(providerRefundId: string, source: string): Promise<void> {
+export async function completeRefund(providerRefundId: string, source: string, refundId?: string): Promise<void> {
   const done = await transaction(async (tx) => {
-    const refund = await tx.refund.findUnique({ where: { providerRefundId } });
+    const refund = await findPendingRefund(tx, providerRefundId, refundId);
     if (!refund) return null;
-    const updated = await tx.refund.updateMany({ where: { id: refund.id, status: "PENDING" }, data: { status: "PROCESSED", processedAt: new Date() } });
+    const updated = await tx.refund.updateMany({ where: { id: refund.id, status: "PENDING" }, data: { status: "PROCESSED", processedAt: new Date(), providerRefundId } });
     if (updated.count === 0) return null;
     const payment = await tx.payment.update({ where: { id: refund.paymentId }, data: { refundedMinor: { increment: refund.amountMinor } } });
     const fullyRefunded = payment.refundedMinor >= payment.amountMinor;
     await tx.payment.update({ where: { id: payment.id }, data: { status: fullyRefunded ? "REFUNDED" : "PARTIALLY_REFUNDED" } });
     await paymentEvent(tx, payment.id, "REFUND_PROCESSED", source, { providerRefundId, amountMinor: refund.amountMinor });
     const order = await lockOrder(tx, refund.orderId);
-    if (order?.status === "REFUND_PENDING") {
+    // Returning a duplicate charge does not settle the order's own refund.
+    if (order?.status === "REFUND_PENDING" && !refund.idempotencyKey.startsWith(DUPLICATE_REFUND)) {
       await tx.order.update({ where: { id: refund.orderId }, data: { status: "REFUNDED" } });
       await recordTransition(tx, refund.orderId, "REFUND_PENDING", "REFUNDED", "Refund processed to the original payment method");
       const details = await tx.order.findUniqueOrThrow({ where: { id: refund.orderId }, select: { orderNumber: true, customerEmail: true, customerName: true } });
@@ -443,8 +468,11 @@ export async function completeRefund(providerRefundId: string, source: string): 
   if (done) kickJobs();
 }
 
-export async function failRefund(providerRefundId: string): Promise<void> {
-  await prisma.refund.updateMany({ where: { providerRefundId, status: "PENDING" }, data: { status: "FAILED" } });
+export async function failRefund(providerRefundId: string, refundId?: string): Promise<void> {
+  const refund = await findPendingRefund(prisma, providerRefundId, refundId);
+  if (!refund) return;
+  await prisma.refund.updateMany({ where: { id: refund.id, status: "PENDING" }, data: { status: "FAILED", providerRefundId } });
+  log.error("refund rejected by the gateway", { refundId: refund.id, orderId: refund.orderId });
 }
 
 // ─── Mock gateway (development / E2E only) ─────────────────────────────────────────────────

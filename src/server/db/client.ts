@@ -68,11 +68,4 @@ export function isUniqueViolation(error: unknown, target?: string): boolean {
   return JSON.stringify(error.meta ?? {}).includes(target);
 }
 
-/** Postgres CHECK constraint violations surface as P2004 / raw 23514 depending on the call path. */
-export function isCheckViolation(error: unknown, constraint?: string): boolean {
-  const text = error instanceof Error ? `${error.message} ${JSON.stringify((error as { meta?: unknown }).meta ?? {})}` : "";
-  const matches = /23514|check constraint|P2004/i.test(text) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2004");
-  return matches && (!constraint || text.includes(constraint));
-}
-
 export { Prisma };

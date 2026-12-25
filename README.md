@@ -22,7 +22,7 @@ A production-style fashion store built on the **Next.js 16 App Router** (Cache C
 | Cache / limits | Redis 8 (in-process fallback for local dev) |
 | Payments | Razorpay (Orders API, Checkout, webhooks) behind a gateway port; mock gateway for development and E2E |
 | UI | Tailwind CSS 4, Radix primitives, React Hook Form + zod, hand-built SVG charts |
-| Tests | Vitest 5 (79 unit, 31 integration against PostgreSQL), Playwright 1.64 (22 end-to-end: 16 desktop, 6 on a mobile viewport) |
+| Tests | Vitest 5 (86 unit, 46 integration against PostgreSQL), Playwright 1.64 (22 end-to-end: 16 desktop, 6 on a mobile viewport) |
 | Delivery | GitHub Actions CI, multi-stage Docker image (standalone output, non-root), docker-compose |
 
 Deeper reading: [ARCHITECTURE.md](ARCHITECTURE.md) (design and trade-offs), [docs/API.md](docs/API.md) (HTTP API).

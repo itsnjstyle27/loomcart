@@ -92,12 +92,6 @@ export function queryFeatures(query: string): FeatureVector {
   return vector;
 }
 
-export function norm(vector: FeatureVector): number {
-  let sum = 0;
-  for (const value of vector.values()) sum += value * value;
-  return Math.sqrt(sum);
-}
-
 /** Cosine similarity over the positive parts of two sparse vectors (0..1). */
 export function cosine(a: FeatureVector, b: FeatureVector): number {
   const [small, large] = a.size <= b.size ? [a, b] : [b, a];

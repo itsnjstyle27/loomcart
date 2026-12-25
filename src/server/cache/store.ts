@@ -157,32 +157,3 @@ export function getStore(): KeyValueStore {
 export function setStoreForTests(store: KeyValueStore) {
   globalForStore.__loomcartStore = store;
 }
-
-/**
- * Cache-aside helper that degrades gracefully: if the store is unreachable the loader runs
- * and the error is logged, so a Redis outage slows pages down instead of breaking them.
- */
-export async function cached<T>(
-  key: string,
-  ttlSeconds: number,
-  load: () => Promise<T>,
-  parse: (raw: unknown) => T | undefined,
-): Promise<T> {
-  const store = getStore();
-  try {
-    const raw = await store.get(key);
-    if (raw !== null) {
-      const value = parse(JSON.parse(raw) as unknown);
-      if (value !== undefined) return value;
-    }
-  } catch (error) {
-    log.warn("cache read failed", { key, error });
-  }
-  const value = await load();
-  try {
-    await store.set(key, JSON.stringify(value), { ttlSeconds });
-  } catch (error) {
-    log.warn("cache write failed", { key, error });
-  }
-  return value;
-}

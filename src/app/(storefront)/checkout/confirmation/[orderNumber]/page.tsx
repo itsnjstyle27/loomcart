@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { CheckCircle2, Clock } from "lucide-react";
+import { CheckCircle2, CircleX, Clock } from "lucide-react";
 import { requireUserPage } from "@/server/auth/session";
 import { getOrderForUser } from "@/server/orders/order.service";
 import { NotFoundError } from "@/server/errors";
@@ -12,7 +12,7 @@ import { SmartImage } from "@/components/ui/smart-image";
 import { AwaitPayment } from "@/components/checkout/await-payment";
 import { formatMoney } from "@/shared/money";
 
-export const metadata: Metadata = { title: "Order confirmed", robots: { index: false } };
+export const metadata: Metadata = { title: "Your order", robots: { index: false } };
 
 async function Confirmation({ orderNumber }: { orderNumber: string }) {
   const user = await requireUserPage(`/checkout/confirmation/${orderNumber}`);
@@ -20,7 +20,8 @@ async function Confirmation({ orderNumber }: { orderNumber: string }) {
     if (error instanceof NotFoundError) notFound();
     throw error;
   });
-  const paid = !["PENDING_PAYMENT", "EXPIRED", "CANCELLED"].includes(order.status);
+  const closed = order.status === "EXPIRED" || order.status === "CANCELLED";
+  const paid = !closed && order.status !== "PENDING_PAYMENT";
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -30,6 +31,15 @@ async function Confirmation({ orderNumber }: { orderNumber: string }) {
           <p className="eyebrow mt-6">Order {order.orderNumber}</p>
           <h1 className="display mt-3 text-5xl sm:text-6xl">Thank you, {order.customerName.split(" ")[0]}.</h1>
           <p className="mt-4 text-sm text-ink-soft">Your payment was received and your order is confirmed. A confirmation is on its way to {order.customerEmail}.</p>
+        </div>
+      ) : closed ? (
+        <div className="text-center">
+          <CircleX className="mx-auto size-10 text-warning" strokeWidth={1.25} />
+          <p className="eyebrow mt-6">Order {order.orderNumber}</p>
+          <h1 className="display mt-3 text-5xl">This order was not placed</h1>
+          <p className="mt-4 text-sm text-ink-soft">
+            {order.status === "EXPIRED" ? "The payment window closed before we received your payment." : "It was cancelled before payment."} You can check out again from your bag. If you were charged, the money is returned automatically.
+          </p>
         </div>
       ) : (
         <div className="text-center">
@@ -73,7 +83,7 @@ async function Confirmation({ orderNumber }: { orderNumber: string }) {
             <dd className="tabular-nums">{order.shippingMinor === 0 ? "Free" : formatMoney(order.shippingMinor)}</dd>
           </div>
           <div className="flex justify-between text-base font-medium">
-            <dt>Total paid</dt>
+            <dt>{paid ? "Total paid" : "Total"}</dt>
             <dd className="tabular-nums">{formatMoney(order.totalMinor)}</dd>
           </div>
         </dl>

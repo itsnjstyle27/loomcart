@@ -231,8 +231,6 @@ export async function getProductForEdit(id: string) {
   };
 }
 
-export type ProductForEdit = Awaited<ReturnType<typeof getProductForEdit>>;
-
 // ─── Writes ────────────────────────────────────────────────────────────────────────────────
 
 function code(text: string, length: number) {
@@ -389,17 +387,4 @@ export async function saveProduct(rawInput: unknown, actor: { userId: string; re
     if (isUniqueViolation(error, "slug")) throw new ValidationError("That URL slug is already used.", { slug: ["Already used by another product."] });
     throw error;
   }
-}
-
-export async function setProductStatus(productId: string, status: ProductStatus, actor: { userId: string; requestId?: string }) {
-  const product = await transaction(async (tx) => {
-    const current = await tx.product.findUnique({ where: { id: productId }, select: { status: true, slug: true, publishedAt: true, variants: { where: { isActive: true }, select: { id: true }, take: 1 } } });
-    if (!current) throw new NotFoundError("Product");
-    if (current.status === status) return { id: productId, slug: current.slug };
-    if (status === "ACTIVE" && current.variants.length === 0) throw new ValidationError("Add an active variant before publishing.");
-    await tx.product.update({ where: { id: productId }, data: { status, ...(status === "ACTIVE" && !current.publishedAt ? { publishedAt: new Date() } : {}) } });
-    await audit(tx, { actorUserId: actor.userId, action: "product.status", entityType: "Product", entityId: productId, requestId: actor.requestId, changes: { from: current.status, to: status } });
-    return { id: productId, slug: current.slug };
-  });
-  invalidateProducts([product]);
 }

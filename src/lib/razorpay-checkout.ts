@@ -25,12 +25,12 @@ function loadScript(): Promise<RazorpayConstructor> {
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
     script.async = true;
     script.onload = () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error("Razorpay failed to load")));
-    script.onerror = () => {
-      loading = undefined;
-      reject(new Error("Could not reach the payment provider. Check your connection and try again."));
-    };
+    script.onerror = () => reject(new Error("Could not reach the payment provider."));
     document.body.appendChild(script);
-  });
+  }).catch((error: unknown) => {
+    loading = undefined; // the next attempt loads the script again
+    throw error;
+  }) as Promise<RazorpayConstructor>;
   return loading;
 }
 
@@ -44,13 +44,8 @@ export async function openRazorpayCheckout(session: {
 }): Promise<{ status: "success"; response: RazorpaySuccess } | { status: "failed"; message: string } | { status: "dismissed" }> {
   const Razorpay = await loadScript();
   return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value: Parameters<typeof resolve>[0]) => {
-      if (!settled) {
-        settled = true;
-        resolve(value);
-      }
-    };
+    // After a decline the shopper can try again in the same window, so only closing it ends the attempt.
+    let declined: string | null = null;
     const instance = new Razorpay({
       key: session.keyId,
       amount: session.amountMinor,
@@ -60,10 +55,12 @@ export async function openRazorpayCheckout(session: {
       description: `Order ${session.orderNumber}`,
       prefill: { name: session.customer.name, email: session.customer.email },
       theme: { color: "#151413" },
-      handler: (response: RazorpaySuccess) => finish({ status: "success", response }),
-      modal: { ondismiss: () => finish({ status: "dismissed" }), confirm_close: true },
+      handler: (response: RazorpaySuccess) => resolve({ status: "success", response }),
+      modal: { ondismiss: () => resolve(declined === null ? { status: "dismissed" } : { status: "failed", message: declined }), confirm_close: true },
     });
-    instance.on("payment.failed", (response) => finish({ status: "failed", message: response.error.description }));
+    instance.on("payment.failed", (response) => {
+      declined = response.error.description;
+    });
     instance.open();
   });
 }

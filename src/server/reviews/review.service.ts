@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { prisma, transaction } from "@/server/db/client";
+import { advisoryLock, prisma, transaction } from "@/server/db/client";
 import { NotFoundError, ValidationError } from "@/server/errors";
 import { invalidateReviews } from "@/server/cache/invalidation";
 import { enforceRateLimit, policies } from "@/server/security/rate-limit";
@@ -29,6 +29,8 @@ export async function submitReview(userId: string, productId: string, input: unk
   });
 
   await transaction(async (tx) => {
+    // Without the lock, a double submit finds no earlier review twice and counts the rating twice.
+    await advisoryLock(tx, `review:${productId}:${userId}`);
     const existing = await tx.review.findUnique({ where: { productId_userId: { productId, userId } }, select: { rating: true, status: true } });
     await tx.review.upsert({
       where: { productId_userId: { productId, userId } },
@@ -42,11 +44,4 @@ export async function submitReview(userId: string, productId: string, input: unk
     });
   });
   invalidateReviews(productId);
-}
-
-export async function getUserReview(userId: string, productId: string) {
-  return prisma.review.findUnique({
-    where: { productId_userId: { productId, userId } },
-    select: { rating: true, title: true, body: true, fitFeedback: true },
-  });
 }

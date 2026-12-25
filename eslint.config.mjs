@@ -4,7 +4,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: [".next/**", "node_modules/**", "coverage/**", "next-env.d.ts"] },
+  { ignores: [".next/**", "node_modules/**", "coverage/**", ".claude/**", "next-env.d.ts"] },
   ...tseslint.configs.recommended,
   {
     files: ["**/*.{js,jsx,ts,tsx,mjs,cjs}"],

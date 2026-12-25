@@ -50,10 +50,6 @@ export function useShop<T>(selector: (value: ShopState) => T): T {
   );
 }
 
-export function getShopState() {
-  return state;
-}
-
 // ─── Guest wishlist (localStorage) ─────────────────────────────────────────────────────────
 
 export function readGuestWishlist(): string[] {

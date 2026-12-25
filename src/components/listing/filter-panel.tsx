@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 function Filters({ facets, showCategories }: { facets: Facets; showCategories: boolean }) {
   const { params, toggle, update } = useListingNav();
-  const activePrice = priceBands.find((band) => band.min * 1 === (params.minPrice ?? -1) && (band.max ?? undefined) === params.maxPrice)?.value;
+  const activePrice = priceBands.find((band) => band.min === params.minPrice && (band.max ?? undefined) === params.maxPrice)?.value;
 
   return (
     <Accordion type="multiple" defaultValue={["size", "color", "price", "brand"]} className="border-t border-line">

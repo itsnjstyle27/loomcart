@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assertTransition, canTransition, customerCanCancel, fulfilmentTransitions } from "@/server/orders/order-state";
-import { assertCan, can, canAccessAdmin, canAccessOrder, permissions } from "@/server/auth/authorization";
+import { assertCan, can, canAccessAdmin, permissions } from "@/server/auth/authorization";
 import { ForbiddenError } from "@/server/errors";
 import { safeNextPath } from "@/shared/schemas/auth";
 
@@ -58,12 +58,9 @@ describe("authorization", () => {
     expect(() => assertCan(admin, "inventory:write")).not.toThrow();
   });
 
-  it("gates the admin area and protects orders from other customers (IDOR)", () => {
+  it("gates the admin area", () => {
     expect(canAccessAdmin(customer)).toBe(false);
     expect(canAccessAdmin(admin)).toBe(true);
-    expect(canAccessOrder(customer, "u1")).toBe(true);
-    expect(canAccessOrder(customer, "someone-else")).toBe(false);
-    expect(canAccessOrder(admin, "someone-else")).toBe(true);
   });
 });
 

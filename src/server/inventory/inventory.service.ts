@@ -1,5 +1,6 @@
 import type { InventoryTransactionType } from "@/generated/prisma/enums";
 import { prisma, transaction, type Db } from "@/server/db/client";
+import { audit } from "@/server/audit/audit.service";
 import { InventoryError, NotFoundError, ValidationError, type UnavailableLine } from "@/server/errors";
 
 /**
@@ -143,6 +144,7 @@ export async function adjustStock(input: {
   delta: number;
   reason: string;
   actorUserId: string;
+  requestId?: string;
   idempotencyKey: string;
 }): Promise<{ stockQuantity: number; reservedQuantity: number; productId: string }> {
   if (!Number.isInteger(input.delta) || input.delta === 0 || Math.abs(input.delta) > 100_000) throw new ValidationError("Enter a non-zero whole number.");
@@ -168,6 +170,14 @@ export async function adjustStock(input: {
       reason: input.reason,
       key: input.idempotencyKey,
     });
+    await audit(tx, {
+      actorUserId: input.actorUserId,
+      action: "inventory.adjust",
+      entityType: "ProductVariant",
+      entityId: input.variantId,
+      requestId: input.requestId,
+      changes: { type: input.type, delta: input.delta, reason: input.reason, stockAfter: after.stockQuantity },
+    });
     return { ...after, productId: variant.productId };
   });
 }
@@ -182,8 +192,4 @@ export async function lowStockVariants(limit = 20) {
     WHERE v."isActive" AND p.status = 'ACTIVE' AND v."stockQuantity" - v."reservedQuantity" <= v."lowStockThreshold"
     ORDER BY v."stockQuantity" - v."reservedQuantity" ASC, p.name
     LIMIT ${limit}`;
-}
-
-export async function variantHistory(variantId: string, take = 50) {
-  return prisma.inventoryTransaction.findMany({ where: { variantId }, orderBy: { createdAt: "desc" }, take });
 }

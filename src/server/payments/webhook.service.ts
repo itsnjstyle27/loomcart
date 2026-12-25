@@ -35,12 +35,15 @@ const paymentEntity = z.object({
   error_description: z.string().nullable().optional(),
 });
 
+/** `notes` is what we sent with the refund; the provider sends `[]` when there are none. */
+const refundEntity = z.object({ id: z.string(), notes: z.object({ refundId: z.uuid().optional() }).catch({}) });
+
 const envelope = z.object({
   event: z.string().max(120),
   payload: z
     .object({
       payment: z.object({ entity: paymentEntity }).optional(),
-      refund: z.object({ entity: z.object({ id: z.string(), payment_id: z.string(), status: z.string().optional() }) }).optional(),
+      refund: z.object({ entity: refundEntity }).optional(),
     })
     .passthrough(),
 });
@@ -85,13 +88,13 @@ async function handle(provider: PaymentProvider, event: z.infer<typeof envelope>
     case "refund.processed": {
       const refund = event.payload.refund?.entity;
       if (!refund) return "IGNORED";
-      await completeRefund(refund.id, "WEBHOOK");
+      await completeRefund(refund.id, "WEBHOOK", refund.notes.refundId);
       return "PROCESSED";
     }
     case "refund.failed": {
       const refund = event.payload.refund?.entity;
       if (!refund) return "IGNORED";
-      await failRefund(refund.id);
+      await failRefund(refund.id, refund.notes.refundId);
       return "PROCESSED";
     }
     default:

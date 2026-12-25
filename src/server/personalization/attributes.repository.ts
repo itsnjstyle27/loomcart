@@ -59,14 +59,6 @@ export async function loadAttributes(db: Db, ids: string[]): Promise<Map<string,
   return new Map(rows.map((row) => [row.id, { ...toAttributes(row), name: row.name }]));
 }
 
-export async function loadCategoryAndBrandSlugs(db: Db, input: { categoryId?: string | null; brandId?: string | null }) {
-  const [category, brand] = await Promise.all([
-    input.categoryId ? db.category.findUnique({ where: { id: input.categoryId }, select: { slug: true } }) : null,
-    input.brandId ? db.brand.findUnique({ where: { id: input.brandId }, select: { slug: true } }) : null,
-  ]);
-  return { categorySlug: category?.slug, brandSlug: brand?.slug };
-}
-
 /**
  * Candidate generation. Pulls the in-stock catalogue slice a strategy may rank:
  *   - everything in the shopper's preferred categories / styles / brands (affinity pool)

@@ -47,14 +47,14 @@ export function MainNav({ navigation, collections }: { navigation: NavCategory[]
         if (event.target instanceof Element && event.target.closest("a")) setOpen(null);
       }}
     >
-      <ul className="flex items-center gap-7">
+      <ul className="flex items-center gap-5 xl:gap-7">
         {panels.map((panel) => (
           <li key={panel.key} onMouseEnter={() => (panel.department || panel.key === "collections" ? show(panel.key) : setOpen(null))}>
             <Link
               href={panel.href as Route}
               onFocus={() => (panel.department || panel.key === "collections" ? show(panel.key) : setOpen(null))}
               aria-expanded={panel.department || panel.key === "collections" ? open === panel.key : undefined}
-              className={cn("link-underline py-2 text-[0.8125rem] tracking-wide", open === panel.key && "bg-[length:100%_1px]")}
+              className={cn("link-underline py-2 text-[0.8125rem] tracking-wide whitespace-nowrap", open === panel.key && "bg-[length:100%_1px]")}
             >
               {panel.label}
             </Link>

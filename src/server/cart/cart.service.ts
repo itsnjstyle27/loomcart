@@ -76,9 +76,23 @@ export type CartWithItems = Prisma.CartGetPayload<{ include: typeof cartInclude 
 
 // ─── Lookup ────────────────────────────────────────────────────────────────────────────────
 
+/** Units held by the shopper's own unpaid order are still theirs to buy: the next checkout releases that order first. */
+async function ignoreOwnReservation(db: Db, userId: string, cart: CartWithItems) {
+  const held = await db.orderItem.findMany({
+    where: { order: { userId, status: "PENDING_PAYMENT" }, variantId: { in: cart.items.map((item) => item.variantId) } },
+    select: { variantId: true, quantity: true },
+  });
+  for (const { variantId, quantity } of held) {
+    const item = cart.items.find((candidate) => candidate.variantId === variantId);
+    if (item) item.variant.reservedQuantity -= quantity;
+  }
+}
+
 async function findCart(db: Db, owner: CartOwner): Promise<CartWithItems | null> {
   if (owner.userId) {
-    return db.cart.findFirst({ where: { userId: owner.userId, status: "ACTIVE" }, include: cartInclude });
+    const cart = await db.cart.findFirst({ where: { userId: owner.userId, status: "ACTIVE" }, include: cartInclude });
+    if (cart) await ignoreOwnReservation(db, owner.userId, cart);
+    return cart;
   }
   if (owner.guestToken) {
     return db.cart.findFirst({ where: { guestTokenHash: sha256Hex(owner.guestToken), status: "ACTIVE", userId: null }, include: cartInclude });

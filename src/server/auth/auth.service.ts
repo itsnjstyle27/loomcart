@@ -4,6 +4,7 @@ import { ConflictError, UnauthorizedError, ValidationError, NotFoundError } from
 import { createSession } from "@/server/auth/session-store";
 import { hashPassword, needsRehash, timingSafeDummyHash, verifyPassword } from "@/server/auth/password";
 import { consumeToken, issueToken } from "@/server/auth/one-time-tokens";
+import { appUrl } from "@/server/config/env";
 import { queueEmail } from "@/server/notifications/notification.service";
 import { kickJobs } from "@/server/jobs/queue";
 import { enforceRateLimit, policies } from "@/server/security/rate-limit";
@@ -25,10 +26,6 @@ export type RequestMeta = { userAgent?: string | null; ip?: string | null };
 export type IssuedSession = { userId: string; token: string; expiresAt: Date };
 
 const log = logger.child("auth");
-
-function appUrl(path: string) {
-  return new URL(path, process.env.APP_URL ?? "http://localhost:3000").toString();
-}
 
 function parse<S extends z.ZodType>(schema: S, input: unknown): z.infer<S> {
   const result = schema.safeParse(input);

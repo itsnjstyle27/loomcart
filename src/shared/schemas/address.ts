@@ -13,8 +13,8 @@ const optionalText = (max: number) =>
     .string()
     .trim()
     .max(max)
-    .optional()
-    .transform((value) => (value ? value : null));
+    .nullish()
+    .transform((value) => value || null);
 
 /** Server-side validation of shipping addresses (also used client-side for instant feedback). */
 export const addressSchema = z.object({
@@ -36,6 +36,3 @@ export const addressSchema = z.object({
     .optional()
     .transform((value) => value === true || value === "on" || value === "true"),
 });
-
-export type AddressInput = z.input<typeof addressSchema>;
-export type AddressData = z.output<typeof addressSchema>;

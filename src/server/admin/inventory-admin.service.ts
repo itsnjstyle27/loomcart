@@ -90,8 +90,6 @@ export async function listInventory(input: { q?: string; filter: InventoryFilter
   };
 }
 
-export type InventoryRow = Awaited<ReturnType<typeof listInventory>>["rows"][number];
-
 export async function getVariantLedger(variantId: string) {
   const variant = await prisma.productVariant.findUnique({
     where: { id: variantId },

@@ -89,11 +89,22 @@ export class RazorpayGateway implements PaymentGateway {
   }
 
   async capturePayment(providerPaymentId: string, amountMinor: number, currency: string) {
-    const payment = await this.call("capture the payment", () => this.client.payments.capture(providerPaymentId, amountMinor, currency));
-    return fromRazorpayEntity(payment as unknown as RazorpayPaymentEntity);
+    try {
+      const payment = await this.call("capture the payment", () => this.client.payments.capture(providerPaymentId, amountMinor, currency));
+      return fromRazorpayEntity(payment as unknown as RazorpayPaymentEntity);
+    } catch (error) {
+      // Razorpay rejects a second capture; the webhook and the browser callback can race here.
+      const current = await this.fetchPayment(providerPaymentId);
+      if (current.status === "captured") return current;
+      throw error;
+    }
   }
 
-  async refund(providerPaymentId: string, amountMinor: number, notes: Record<string, string>) {
+  async refund(providerPaymentId: string, amountMinor: number, notes: { orderId: string; refundId: string }) {
+    // A timeout or crash can leave a refund created but not recorded on our side: find it by our id before sending another.
+    const earlier = await this.call("look up earlier refunds", () => this.client.payments.fetchMultipleRefund(providerPaymentId, { count: 100 }));
+    const existing = earlier.items.find((item) => (item.notes as Record<string, unknown> | undefined)?.refundId === notes.refundId);
+    if (existing) return { providerRefundId: existing.id, status: existing.status };
     const refund = await this.call("refund the payment", () => this.client.payments.refund(providerPaymentId, { amount: amountMinor, speed: "normal", notes }));
     return { providerRefundId: refund.id, status: refund.status };
   }

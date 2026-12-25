@@ -112,7 +112,7 @@ Authoritative totals for the review step, using the same pricing engine as order
 
 ### 🔒 `POST /api/checkout`
 Header **`Idempotency-Key`** (16–80 characters, one per checkout attempt). Body `{ addressId, shippingMethod }`.
-Creates a `PENDING_PAYMENT` order from the server-side cart, snapshots it and reserves stock for 15 minutes. Returns `201` with `{ orderId, orderNumber, totalMinor, reused: false }`, or `200` with `reused: true` when the same key is retried. `409` if stock ran out (with per-line details). Rate limited.
+Creates a `PENDING_PAYMENT` order from the server-side cart, snapshots it and reserves stock for 15 minutes. Returns `201` with `{ orderId, orderNumber, totalMinor, reused: false }`, or `200` with `reused: true` when the same key is retried. `409` if stock ran out (with per-line details), or if the shopper's previous order turns out to be paid (`details.paidOrderNumber`). Rate limited.
 
 ### 🔒 `GET /api/orders?page=` · `GET /api/orders/:orderNumber`
 The caller's orders and an order's detail: lines, totals, GST, shipping address snapshot, payment summary, refunds, timeline, tracking. Another customer's order number is a 404.

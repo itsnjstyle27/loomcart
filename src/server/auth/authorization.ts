@@ -48,12 +48,3 @@ export function assertCan(principal: Principal | null | undefined, permission: P
 export function canAccessAdmin(principal: Principal | null | undefined): boolean {
   return can(principal, "analytics:read") || can(principal, "orders:read:any") || can(principal, "catalog:write");
 }
-
-export function ownsResource(principal: Principal | null | undefined, ownerId: string): boolean {
-  return Boolean(principal && principal.id === ownerId);
-}
-
-/** Owner or an operator with the matching "any" permission. */
-export function canAccessOrder(principal: Principal | null | undefined, orderOwnerId: string): boolean {
-  return ownsResource(principal, orderOwnerId) || can(principal, "orders:read:any");
-}
