@@ -106,6 +106,8 @@ describe("money and attributes", () => {
   it("validates Indian addresses", () => {
     const valid = { fullName: "Aarav Mehta", phone: "9876543210", line1: "42, 3rd Cross", city: "Bengaluru", state: "Karnataka", postalCode: "560038" };
     expect(addressSchema.safeParse(valid).success).toBe(true);
+    // The form submits what the schema returned, so blank optional fields reach the server as null.
+    expect(addressSchema.safeParse(addressSchema.parse({ ...valid, label: "", line2: "", landmark: "" })).success).toBe(true);
     expect(addressSchema.safeParse({ ...valid, postalCode: "060038" }).success).toBe(false);
     expect(addressSchema.safeParse({ ...valid, phone: "1234567890" }).success).toBe(false);
     expect(addressSchema.safeParse({ ...valid, state: "Atlantis" }).success).toBe(false);

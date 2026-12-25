@@ -37,7 +37,3 @@ export function assignStrategy(subjectId: string, config = process.env.RECOMMEND
   }
   return strategies[DEFAULT_STRATEGY]!;
 }
-
-export function getStrategy(version: string): RecommendationStrategy | undefined {
-  return strategies[version];
-}

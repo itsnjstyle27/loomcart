@@ -6,6 +6,7 @@ import * as inventory from "@/server/inventory/inventory.service";
 import { releaseRedemption } from "@/server/pricing/coupon.service";
 import { assertTransition, customerCanCancel, fulfilmentTransitions, statusLabels } from "@/server/orders/order-state";
 import { audit } from "@/server/audit/audit.service";
+import { appUrl } from "@/server/config/env";
 import { queueEmail } from "@/server/notifications/notification.service";
 import { kickJobs } from "@/server/jobs/queue";
 import { invalidateProducts } from "@/server/cache/invalidation";
@@ -18,10 +19,6 @@ import type { OrderDetailDTO, OrderSummaryDTO, ShippingAddressSnapshot } from "@
  * and reservation expiry. Payment-driven transitions (PAID, refunds) live in PaymentService.
  */
 const log = logger.child("orders");
-
-function appUrl(path: string) {
-  return new URL(path, process.env.APP_URL ?? "http://localhost:3000").toString();
-}
 
 /** Lock the order row for the rest of the transaction and return its status. */
 export async function lockOrder(db: Db, orderId: string) {
@@ -57,26 +54,34 @@ export async function releasePendingOrder(orderId: string, to: "EXPIRED" | "CANC
   return result !== null;
 }
 
-/** Job: release reservations whose payment window lapsed (after checking the gateway once). */
+/**
+ * Release an order nobody paid. A capture may be in flight (slow UPI approval, lost callback),
+ * so the gateway is asked first. Returns false when the order was paid or already closed.
+ */
+export async function releaseUnpaidOrder(orderId: string, to: "EXPIRED" | "CANCELLED", reason: string, actorUserId?: string | null): Promise<boolean> {
+  const { reconcilePayment } = await import("@/server/payments/payment.service");
+  const payments = await prisma.payment.findMany({ where: { orderId, status: { in: ["CREATED", "AUTHORIZED", "FAILED"] } }, select: { id: true } });
+  for (const payment of payments) {
+    try {
+      await reconcilePayment(payment.id);
+    } catch (error) {
+      log.warn("reconcile before release failed", { orderId, error });
+    }
+  }
+  return releasePendingOrder(orderId, to, reason, actorUserId);
+}
+
+/** Job: release reservations whose payment window lapsed. */
 export async function expireStaleReservations(): Promise<void> {
   const due = await prisma.order.findMany({
     where: { status: "PENDING_PAYMENT", reservationExpiresAt: { lt: new Date() } },
-    select: { id: true, payments: { where: { status: { in: ["CREATED", "AUTHORIZED"] } }, select: { id: true } } },
+    select: { id: true },
     take: 100,
   });
   if (due.length === 0) return;
-  const { reconcilePayment } = await import("@/server/payments/payment.service");
   let expired = 0;
   for (const order of due) {
-    // A capture may be in flight (slow UPI approval, delayed webhook): ask the gateway first.
-    for (const payment of order.payments) {
-      try {
-        await reconcilePayment(payment.id, "RECONCILE");
-      } catch (error) {
-        log.warn("reconcile before expiry failed", { orderId: order.id, error });
-      }
-    }
-    if (await releasePendingOrder(order.id, "EXPIRED", "Payment not completed within the reservation window")) expired += 1;
+    if (await releaseUnpaidOrder(order.id, "EXPIRED", "Payment not completed within the reservation window")) expired += 1;
   }
   log.info("expired stale reservations", { expired, checked: due.length });
 }
@@ -185,9 +190,8 @@ export async function cancelOrderForCustomer(userId: string, orderNumber: string
   if (!order) throw new NotFoundError("Order");
   if (!customerCanCancel(order.status)) throw new ConflictError("This order can no longer be cancelled. Contact us about a return instead.");
   const note = reason.trim().slice(0, 300) || "Cancelled by customer";
-  if (order.status === "PENDING_PAYMENT") {
-    await releasePendingOrder(order.id, "CANCELLED", note, userId);
-  } else {
+  const released = order.status === "PENDING_PAYMENT" && (await releaseUnpaidOrder(order.id, "CANCELLED", note, userId));
+  if (!released) {
     const { refundOrder } = await import("@/server/payments/payment.service");
     await refundOrder(order.id, { reason: note, actorUserId: userId, restock: true });
   }
@@ -308,9 +312,15 @@ export async function getOrderForAdmin(orderNumber: string) {
       createdAt: true,
       capturedAt: true,
       events: { orderBy: { createdAt: "asc" }, select: { id: true, type: true, source: true, createdAt: true } },
+      refunds: { where: { status: "PENDING" }, select: { id: true } },
     },
   });
-  const refundable = payments.filter((payment) => payment.status === "CAPTURED" || payment.status === "PARTIALLY_REFUNDED").reduce((sum, payment) => sum + payment.amountMinor - payment.refundedMinor, 0);
+  // The same rules as refundOrder: the latest captured payment without a refund on its way,
+  // and an order whose refund was rejected can be refunded again.
+  const [refundable] = payments
+    .filter((payment) => (payment.status === "CAPTURED" || payment.status === "PARTIALLY_REFUNDED") && payment.refunds.length === 0)
+    .sort((a, b) => Number(b.capturedAt) - Number(a.capturedAt));
+  const canRefund = ["PAID", "PROCESSING", "DELIVERED"].includes(order.status) || (order.status === "REFUND_PENDING" && !order.refunds.some((refund) => refund.status === "PENDING"));
   return {
     detail: toOrderDetail(order),
     userId: order.userId,
@@ -322,6 +332,6 @@ export async function getOrderForAdmin(orderNumber: string) {
       events: payment.events.map((event) => ({ ...event, createdAt: event.createdAt.toISOString() })),
     })),
     nextStatuses: fulfilmentTransitions[order.status] ?? [],
-    refundableMinor: ["PAID", "PROCESSING", "DELIVERED"].includes(order.status) ? refundable : 0,
+    refundableMinor: canRefund && refundable ? refundable.amountMinor - refundable.refundedMinor : 0,
   };
 }

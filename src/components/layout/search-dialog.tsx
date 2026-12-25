@@ -44,16 +44,17 @@ export function SearchDialog() {
     if (term.length < 2) return;
     const timer = setTimeout(async () => {
       controller.current?.abort();
-      controller.current = new AbortController();
+      const current = new AbortController();
+      controller.current = current;
       setLoading(true);
       try {
-        const data = await apiFetch<{ suggestions: SearchSuggestion[] }>(`/api/search/suggest?q=${encodeURIComponent(term)}`, { signal: controller.current.signal });
+        const data = await apiFetch<{ suggestions: SearchSuggestion[] }>(`/api/search/suggest?q=${encodeURIComponent(term)}`, { signal: current.signal });
         setResults(data.suggestions);
         setActive(-1);
       } catch {
         /* aborted or offline: keep previous suggestions */
       } finally {
-        setLoading(false);
+        if (controller.current === current) setLoading(false);
       }
     }, 160);
     return () => clearTimeout(timer);

@@ -6,6 +6,7 @@ import { expireStaleReservations } from "@/server/orders/order.service";
 import { createPaymentSession, refundOrder, verifyClientPayment } from "@/server/payments/payment.service";
 import { processWebhook } from "@/server/payments/webhook.service";
 import { getGateway } from "@/server/payments/gateway";
+import { submitReview } from "@/server/reviews/review.service";
 import type { MockGateway } from "@/server/payments/mock.gateway";
 import { InventoryError, PaymentError, UnauthorizedError } from "@/server/errors";
 import { checkoutKey, createCatalog, createUser, subjectFor } from "../support/fixtures";
@@ -149,6 +150,7 @@ describe("payments", () => {
     await addToCart({ userId: user.id, guestToken: null }, { productId: products[0]!.id, size: "M" }, subjectFor(user.id));
     const cheap = await checkout(user);
     const cheapPayment = await pay(user, cheap.orderId);
+    await verifyClientPayment(user.id, { orderId: cheap.orderId, providerOrderId: cheapPayment.session.providerOrderId, providerPaymentId: cheapPayment.payment.id, signature: cheapPayment.signature });
 
     await addToCart({ userId: user.id, guestToken: null }, { productId: products[1]!.id, size: "M" }, subjectFor(user.id));
     const dear = await checkout(user);
@@ -177,5 +179,15 @@ describe("payments", () => {
     expect(order.refunds[0]?.status).toBe("PROCESSED");
     expect((await variantOf(products[0]!.id)).stockQuantity).toBe(10);
     await expect(refundOrder(placed.orderId, { reason: "Again", restock: false })).rejects.toThrow(/Only paid orders/);
+  });
+});
+
+describe("reviews", () => {
+  it("counts a first review once when it is submitted twice at the same time", async () => {
+    const { products } = await createCatalog([{ slug: "tee" }]);
+    const user = await createUser();
+    const review = { rating: 4, title: "Good tee", body: "Heavy cotton and a true fit." };
+    await Promise.all(Array.from({ length: 5 }, () => submitReview(user.id, products[0]!.id, review)));
+    expect(await prisma.product.findUniqueOrThrow({ where: { id: products[0]!.id }, select: { ratingSum: true, ratingCount: true } })).toEqual({ ratingSum: 4, ratingCount: 1 });
   });
 });

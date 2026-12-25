@@ -3,7 +3,7 @@
 import type { Route } from "next";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Lock, MapPin, Plus, Truck } from "lucide-react";
 import { toast } from "sonner";
@@ -24,10 +24,10 @@ type Session = { orderId: string; orderNumber: string; provider: "razorpay" | "m
 
 /**
  * Checkout: address → delivery → review & pay. Every number shown comes from the server
- * (preview endpoint); the "Pay" step creates the order (idempotency key held for this
- * checkout), opens the payment sheet, and hands the gateway's signed response to
- * /api/payments/verify. A failed or dismissed payment keeps the order and its reserved
- * stock until the window closes, so retrying never double-charges or double-reserves.
+ * (preview endpoint); the "Pay" step creates the order, opens the payment sheet, and hands
+ * the gateway's signed response to /api/payments/verify. A failed or dismissed payment keeps
+ * the order and its reserved stock until the window closes, so retrying never double-charges
+ * or double-reserves.
  */
 export function CheckoutFlow({ initialAddresses, shippingMethods, initialCart, initialTotals }: { initialAddresses: AddressDTO[]; shippingMethods: ShippingMethodDTO[]; initialCart: CartDTO; initialTotals: Totals }) {
   const router = useRouter();
@@ -44,22 +44,31 @@ export function CheckoutFlow({ initialAddresses, shippingMethods, initialCart, i
   const [placing, setPlacing] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [mockOpen, setMockOpen] = useState(false);
-  const checkoutKey = useRef<string>("");
+  const attempt = useRef({ contents: "", key: "" });
+  const latestPreview = useRef(0);
 
-  useEffect(() => {
-    checkoutKey.current = crypto.randomUUID().replaceAll("-", "");
-  }, []);
+  /** The same order keeps its idempotency key across retries; a changed address, delivery method, code or bag is a new order. */
+  const checkoutKey = () => {
+    const contents = JSON.stringify([addressId, shipping, cart.coupon?.code, cart.lines.map((line) => [line.variantId, line.quantity, line.unitPriceMinor])]);
+    if (attempt.current.contents !== contents) attempt.current = { contents, key: crypto.randomUUID().replaceAll("-", "") };
+    return attempt.current.key;
+  };
 
   const refreshTotals = async (method = shipping) => {
+    const request = ++latestPreview.current;
+    const isLatest = () => request === latestPreview.current;
     setLoadingTotals(true);
     try {
       const preview = await apiFetch<{ cart: CartDTO; totals: Totals | null }>(`/api/checkout/preview?shipping=${encodeURIComponent(method)}`);
+      if (!isLatest()) return;
       setLocalCart(preview.cart);
       setCart(preview.cart);
       if (preview.totals) setTotals(preview.totals);
       if (preview.cart.lines.length === 0) router.replace("/cart");
+    } catch (caught) {
+      if (isLatest()) setError(caught instanceof ApiError ? caught.message : "We could not refresh your total. Please try again.");
     } finally {
-      setLoadingTotals(false);
+      if (isLatest()) setLoadingTotals(false);
     }
   };
 
@@ -84,7 +93,7 @@ export function CheckoutFlow({ initialAddresses, shippingMethods, initialCart, i
       const order = await apiFetch<{ orderId: string; orderNumber: string }>("/api/checkout", {
         method: "POST",
         body: { addressId, shippingMethod: shipping },
-        headers: { "idempotency-key": checkoutKey.current },
+        headers: { "idempotency-key": checkoutKey() },
       });
       const created = await apiFetch<Session>("/api/payments/create-order", { method: "POST", body: { orderId: order.orderId } });
       setSession(created);
@@ -105,6 +114,12 @@ export function CheckoutFlow({ initialAddresses, shippingMethods, initialCart, i
       }
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
+        // An earlier attempt was charged after all: show that order instead of starting another.
+        if (typeof caught.details.paidOrderNumber === "string") {
+          router.push(`/checkout/confirmation/${caught.details.paidOrderNumber}` as Route);
+          return;
+        }
+        attempt.current = { contents: "", key: "" };
         setError(caught.message);
         void refreshTotals();
       } else setError(caught instanceof ApiError ? caught.message : "Something went wrong. Please try again.");

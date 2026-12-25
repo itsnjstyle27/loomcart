@@ -1,4 +1,4 @@
-import { cosine, featureGroup, outfitSlot, productFeatures, type FeatureVector, type ProductAttributes } from "@/server/personalization/features";
+import { cosine, featureGroup, outfitSlot, productFeatures, type FeatureVector } from "@/server/personalization/features";
 import { asOf, confidence, priceCenterMinor, summarize } from "@/server/personalization/profile";
 import { explorationSlots, interleave, mmrRerank, seededUnit } from "@/server/personalization/engine/diversity";
 import type { Candidate, RecommendationContext, RecommendationReason, RecommendationStrategy, ScoredRecommendation } from "@/server/personalization/engine/types";
@@ -252,5 +252,3 @@ export class ContentBasedStrategy implements RecommendationStrategy {
     return { reason: "TRENDING", explanation: "Popular right now" };
   }
 }
-
-export type { ProductAttributes };

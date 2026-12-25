@@ -1,7 +1,6 @@
 import { after } from "next/server";
 import { z } from "zod";
 import type { Db } from "@/server/db/client";
-import { prisma } from "@/server/db/client";
 import { logger } from "@/server/observability/logger";
 
 /**
@@ -80,11 +79,6 @@ export function kickJobs(): void {
   } catch {
     // Not inside a request scope.
   }
-}
-
-export async function enqueueAndKick<N extends JobName>(name: N, payload: JobPayload<N>, options?: EnqueueOptions) {
-  await enqueueJob(prisma, name, payload, options);
-  kickJobs();
 }
 
 export { log as jobLogger };

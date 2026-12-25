@@ -7,7 +7,7 @@ import { getAddress, snapshotAddress } from "@/server/addresses/address.service"
 import { findCoupon, getShippingRule, reserveRedemption } from "@/server/pricing/coupon.service";
 import { priceOrder } from "@/server/pricing/pricing";
 import * as inventory from "@/server/inventory/inventory.service";
-import { releasePendingOrder } from "@/server/orders/order.service";
+import { releaseUnpaidOrder } from "@/server/orders/order.service";
 import { invalidateProducts } from "@/server/cache/invalidation";
 import { logger } from "@/server/observability/logger";
 import { randomToken } from "@/server/security/crypto";
@@ -137,8 +137,12 @@ export async function placeOrder(userId: string, rawInput: unknown, customer: { 
 
   // A new checkout supersedes any order this customer left awaiting payment, so abandoned
   // attempts never hold stock twice.
-  const stale = await prisma.order.findMany({ where: { userId, status: "PENDING_PAYMENT" }, select: { id: true } });
-  for (const order of stale) await releasePendingOrder(order.id, "CANCELLED", "Superseded by a new checkout");
+  const stale = await prisma.order.findMany({ where: { userId, status: "PENDING_PAYMENT" }, select: { id: true, orderNumber: true } });
+  for (const order of stale) {
+    if (await releaseUnpaidOrder(order.id, "CANCELLED", "Superseded by a new checkout")) continue;
+    const { status } = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, select: { status: true } });
+    if (status === "PAID") throw new ConflictError(`Your payment for order ${order.orderNumber} went through, so we did not start another.`, { paidOrderNumber: order.orderNumber });
+  }
 
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {

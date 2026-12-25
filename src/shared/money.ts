@@ -27,10 +27,6 @@ export function formatMoney(minor: number, currency = DEFAULT_CURRENCY): string 
   return formatter(currency, whole ? 0 : 2).format(minor / 100);
 }
 
-export function rupeesToMinor(rupees: number): number {
-  return Math.round(rupees * 100);
-}
-
 /** Percentage saved versus a compare-at price, rounded down so we never overstate a discount. */
 export function discountPercent(priceMinor: number, compareAtMinor: number | null | undefined): number | null {
   if (!compareAtMinor || compareAtMinor <= priceMinor) return null;

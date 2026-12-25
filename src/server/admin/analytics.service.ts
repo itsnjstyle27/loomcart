@@ -156,8 +156,6 @@ export async function getDashboard(range: AnalyticsRange) {
   };
 }
 
-export type Dashboard = Awaited<ReturnType<typeof getDashboard>>;
-
 // ─── Recommendation analytics ──────────────────────────────────────────────────────────────
 
 type FunnelRow = { key: string; requests: number; impressions: number; clicks: number; carts: number; purchases: number; revenue: bigint | null };
@@ -296,5 +294,3 @@ export async function getRecommendationAnalytics(range: AnalyticsRange) {
     profiles: { count: profiles._count._all, averageEvents: Math.round(profiles._avg.eventCount ?? 0) },
   };
 }
-
-export type RecommendationAnalytics = Awaited<ReturnType<typeof getRecommendationAnalytics>>;

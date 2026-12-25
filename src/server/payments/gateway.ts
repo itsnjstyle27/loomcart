@@ -20,14 +20,6 @@ export type GatewayPayment = {
   errorDescription: string | null;
 };
 
-export type CheckoutConfig = {
-  provider: "razorpay" | "mock";
-  keyId: string;
-  providerOrderId: string;
-  amountMinor: number;
-  currency: string;
-};
-
 export interface PaymentGateway {
   readonly provider: PaymentProvider;
   /** Publishable key sent to the browser (never the secret). */
@@ -38,7 +30,8 @@ export interface PaymentGateway {
   fetchPayment(providerPaymentId: string): Promise<GatewayPayment>;
   fetchOrderPayments(providerOrderId: string): Promise<GatewayPayment[]>;
   capturePayment(providerPaymentId: string, amountMinor: number, currency: string): Promise<GatewayPayment>;
-  refund(providerPaymentId: string, amountMinor: number, notes: Record<string, string>): Promise<{ providerRefundId: string; status: "pending" | "processed" | "failed" }>;
+  /** `notes.refundId` is our refund's id; adapters use it to avoid sending the same refund twice. */
+  refund(providerPaymentId: string, amountMinor: number, notes: { orderId: string; refundId: string }): Promise<{ providerRefundId: string; status: "pending" | "processed" | "failed" }>;
 }
 
 export function mapMethod(method: string | null | undefined): PaymentMethod {
@@ -58,7 +51,7 @@ export function mapMethod(method: string | null | undefined): PaymentMethod {
   }
 }
 
-let gateways: Partial<Record<PaymentProvider, PaymentGateway>> = {};
+const gateways: Partial<Record<PaymentProvider, PaymentGateway>> = {};
 
 export async function getGateway(provider?: PaymentProvider): Promise<PaymentGateway> {
   const { getEnv } = await import("@/server/config/env");
@@ -75,8 +68,4 @@ export async function getGateway(provider?: PaymentProvider): Promise<PaymentGat
     gateways[resolved] = new MockGateway(env.MOCK_PAYMENT_SECRET ?? "");
   }
   return gateways[resolved];
-}
-
-export function resetGatewaysForTests() {
-  gateways = {};
 }

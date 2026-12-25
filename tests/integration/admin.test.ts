@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/server/db/client";
-import { saveProduct, setProductStatus } from "@/server/admin/product-admin.service";
+import { saveProduct } from "@/server/admin/product-admin.service";
 import { setCustomerStatus } from "@/server/admin/customer-admin.service";
 import { getDashboard } from "@/server/admin/analytics.service";
 import { adjustStock } from "@/server/inventory/inventory.service";
@@ -69,8 +69,9 @@ describe("product administration", () => {
   it("will not publish a product with no active variant", async () => {
     const admin = await createUser({ role: "ADMIN" });
     const input = await productInput();
-    const { id } = await saveProduct({ ...input, status: "DRAFT", variants: input.variants.map((variant) => ({ ...variant, isActive: false })) }, { userId: admin.id });
-    await expect(setProductStatus(id, "ACTIVE", { userId: admin.id })).rejects.toBeInstanceOf(ValidationError);
+    const retired = { ...input, variants: input.variants.map((variant) => ({ ...variant, isActive: false })) };
+    await expect(saveProduct({ ...retired, status: "ACTIVE" }, { userId: admin.id })).rejects.toBeInstanceOf(ValidationError);
+    await expect(saveProduct({ ...retired, status: "DRAFT" }, { userId: admin.id })).resolves.toMatchObject({ slug: input.slug });
   });
 });
 
@@ -86,6 +87,7 @@ describe("inventory adjustments", () => {
     const retry = await adjustStock({ variantId: variant.id, type: "ADJUSTMENT", delta: -2, reason: "Damaged", actorUserId: admin.id, idempotencyKey: "k2" });
     expect(first.stockQuantity).toBe(3);
     expect(retry.stockQuantity).toBe(3);
+    expect(await prisma.auditLog.count({ where: { action: "inventory.adjust" } })).toBe(1);
     expect(await prisma.inventoryTransaction.count({ where: { variantId: variant.id, type: "ADJUSTMENT" } })).toBe(1);
   });
 });

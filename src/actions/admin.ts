@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { requestMeta, requireUser } from "@/server/auth/session";
 import { assertCan, type Permission } from "@/server/auth/authorization";
-import { saveProduct, setProductStatus } from "@/server/admin/product-admin.service";
+import { saveProduct } from "@/server/admin/product-admin.service";
 import { setCustomerStatus } from "@/server/admin/customer-admin.service";
 import { adjustStock } from "@/server/inventory/inventory.service";
 import { invalidateProducts } from "@/server/cache/invalidation";
@@ -12,8 +12,6 @@ import { transitionFulfilment } from "@/server/orders/order.service";
 import { refundOrder } from "@/server/payments/payment.service";
 import { ValidationError, isAppError } from "@/server/errors";
 import { reportError } from "@/server/observability/logger";
-import { audit } from "@/server/audit/audit.service";
-import { prisma } from "@/server/db/client";
 import { errorState, echo, type FormState } from "@/actions/form-state";
 
 /**
@@ -59,20 +57,6 @@ export async function saveProductAction(productId: string | null, input: unknown
   }
 }
 
-const statusSchema = z.object({ productId: z.uuid(), status: z.enum(["DRAFT", "ACTIVE", "ARCHIVED"]) });
-
-export async function setProductStatusAction(_previous: FormState, formData: FormData): Promise<FormState> {
-  try {
-    const { user, requestId } = await operator("catalog:write");
-    const input = parse(statusSchema, { productId: field(formData, "productId"), status: field(formData, "status") });
-    await setProductStatus(input.productId, input.status, { userId: user.id, requestId });
-    refresh();
-    return { status: "success", message: input.status === "ACTIVE" ? "Published." : input.status === "ARCHIVED" ? "Archived." : "Moved to drafts." };
-  } catch (error) {
-    return errorState(error);
-  }
-}
-
 // ─── Inventory ─────────────────────────────────────────────────────────────────────────────
 
 const adjustSchema = z.object({
@@ -86,7 +70,7 @@ const adjustSchema = z.object({
 export async function adjustStockAction(_previous: FormState, formData: FormData): Promise<FormState> {
   const values = echo(formData, ["delta", "reason", "type"] as const);
   try {
-    const { user } = await operator("inventory:write");
+    const { user, requestId } = await operator("inventory:write");
     const parsed = adjustSchema.safeParse(Object.fromEntries(["variantId", "type", "delta", "reason", "idempotencyKey"].map((name) => [name, field(formData, name)])));
     if (!parsed.success) throw ValidationError.fromZod(parsed.error);
     const input = parsed.data;
@@ -96,9 +80,9 @@ export async function adjustStockAction(_previous: FormState, formData: FormData
       delta: input.delta,
       reason: input.reason,
       actorUserId: user.id,
+      requestId,
       idempotencyKey: `admin-adjust:${input.idempotencyKey}`,
     });
-    await audit(prisma, { actorUserId: user.id, action: "inventory.adjust", entityType: "ProductVariant", entityId: input.variantId, changes: { type: input.type, delta: input.delta, reason: input.reason, stockAfter: result.stockQuantity } });
     invalidateProducts([{ id: result.productId }]);
     refresh();
     return { status: "success", message: `Stock is now ${result.stockQuantity} (${result.stockQuantity - result.reservedQuantity} available).` };

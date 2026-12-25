@@ -131,8 +131,6 @@ export async function getCustomerDetail(id: string) {
   };
 }
 
-export type CustomerDetail = Awaited<ReturnType<typeof getCustomerDetail>>;
-
 export async function setCustomerStatus(input: { customerId: string; status: UserStatus; reason: string; actorUserId: string; requestId?: string }) {
   const reason = input.reason.trim();
   if (input.status === "SUSPENDED" && reason.length < 5) throw new ValidationError("Give a short reason for the suspension.", { reason: ["Required (at least 5 characters)."] });

@@ -1,4 +1,4 @@
-import type { FeatureVector, ProductAttributes } from "@/server/personalization/features";
+import type { ProductAttributes } from "@/server/personalization/features";
 import type { ProfileState } from "@/server/personalization/profile";
 
 export type RecommendationReason =
@@ -75,5 +75,3 @@ export interface RecommendationStrategy {
   readonly version: string;
   recommend(context: RecommendationContext, candidates: Candidate[], limit: number): ScoredRecommendation[];
 }
-
-export type VectorIndex = Map<string, FeatureVector>;

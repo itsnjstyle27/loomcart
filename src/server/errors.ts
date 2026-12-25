@@ -109,18 +109,6 @@ export class InventoryError extends AppError {
   }
 }
 
-export class RecommendationError extends AppError {
-  readonly code = "RECOMMENDATION_ERROR" as const;
-  readonly status = 500;
-  override readonly expose = false;
-}
-
 export function isAppError(error: unknown): error is AppError {
   return error instanceof AppError;
-}
-
-/** Narrow unknown → Error for logging without losing non-Error throwables. */
-export function toError(error: unknown): Error {
-  if (error instanceof Error) return error;
-  return new Error(typeof error === "string" ? error : "Non-error value thrown");
 }

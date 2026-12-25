@@ -24,13 +24,13 @@ export async function findCoupon(db: Db, rawCode: string, userId: string | null,
   if ((coupon.startsAt && coupon.startsAt > now) || (coupon.endsAt && coupon.endsAt < now)) {
     return { rule: null, message: "That code has expired." };
   }
-  if (coupon.usageLimit !== null && coupon.redemptionCount >= coupon.usageLimit) {
+  // A use held by the shopper's own unpaid order is still theirs: the next checkout releases that order first.
+  const uses = userId ? await db.couponRedemption.findMany({ where: { couponId: coupon.id, userId, status: { in: ["PENDING", "APPLIED"] } }, select: { status: true } }) : [];
+  const held = uses.filter((use) => use.status === "PENDING").length;
+  if (coupon.usageLimit !== null && coupon.redemptionCount - held >= coupon.usageLimit) {
     return { rule: null, message: "That code has been fully redeemed." };
   }
-  if (userId) {
-    const used = await db.couponRedemption.count({ where: { couponId: coupon.id, userId, status: { in: ["PENDING", "APPLIED"] } } });
-    if (used >= coupon.perUserLimit) return { rule: null, message: "You have already used this code." };
-  }
+  if (uses.length - held >= coupon.perUserLimit) return { rule: null, message: "You have already used this code." };
   return {
     id: coupon.id,
     rule: {
@@ -49,6 +49,10 @@ export async function reserveRedemption(db: Db, input: { couponId: string; userI
     UPDATE "Coupon" SET "redemptionCount" = "redemptionCount" + 1, "updatedAt" = now()
     WHERE id = ${input.couponId}::uuid AND "isActive" AND ("usageLimit" IS NULL OR "redemptionCount" < "usageLimit")`;
   if (claimed === 0) throw new ConflictError("That code has just been fully redeemed. Remove it to continue.");
+  // The UPDATE holds the coupon row, so checkouts racing with the same code are counted one at a time.
+  const { perUserLimit } = await db.coupon.findUniqueOrThrow({ where: { id: input.couponId }, select: { perUserLimit: true } });
+  const uses = await db.couponRedemption.count({ where: { couponId: input.couponId, userId: input.userId, status: { in: ["PENDING", "APPLIED"] } } });
+  if (uses >= perUserLimit) throw new ConflictError("You have already used this code. Remove it to continue.");
   await db.couponRedemption.create({ data: { ...input, status: "PENDING" } });
 }
 

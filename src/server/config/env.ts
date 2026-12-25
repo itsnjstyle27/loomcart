@@ -91,7 +91,7 @@ export function getEnv(): ServerEnv {
   return cached;
 }
 
-/** Test hook: forget the parsed environment after mutating process.env. */
-export function resetEnvForTests() {
-  cached = undefined;
+/** Absolute link for emails. */
+export function appUrl(path: string): string {
+  return new URL(path, process.env.APP_URL ?? "http://localhost:3000").toString();
 }
